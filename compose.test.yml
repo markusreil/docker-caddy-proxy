@@ -1,0 +1,36 @@
+# Test overlay: two static backends published through Caddy labels.
+# Selected via COMPOSE_FILE in .env:
+#   COMPOSE_FILE=compose.yml:compose.test.yml
+#
+# No caddy override: the base stack's caddy-docker-proxy reads these labels,
+# generates the sites, and reloads without downtime. The backends share the
+# stack's default network, which is the proxy's ingress network.
+
+services:
+  backend-1:
+    image: hashicorp/http-echo:1.0.0
+    command: ["-listen=:8080", "-text=hello from backend-1"]
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    labels:
+      caddy: backend-1.localhost
+      caddy.tls: internal
+      caddy.reverse_proxy: "{{upstreams 8080}}"
+
+  backend-2:
+    image: hashicorp/http-echo:1.0.0
+    command: ["-listen=:8080", "-text=hello from backend-2"]
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    labels:
+      caddy: backend-2.localhost
+      caddy.tls: internal
+      caddy.reverse_proxy: "{{upstreams 8080}}"

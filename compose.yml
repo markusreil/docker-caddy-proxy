@@ -1,0 +1,84 @@
+# Conventions and rationale: docs/docker-compose-guidelines.md
+name: ${COMPOSE_PROJECT_NAME:-caddy}
+
+x-defaults: &defaults
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      # Caddy logs to stdout; retention is the log driver's job.
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  caddy:
+    <<: *defaults
+    # Label-driven edge: reads container labels, appends the generated sites to
+    # the base Caddyfile, and reloads Caddy without downtime.
+    image: lucaslorentz/caddy-docker-proxy:2.13.1-alpine
+    ports:
+      - "${CADDY_BIND_ADDR:-0.0.0.0}:${CADDY_HTTP_PORT:-80}:80"
+      - "${CADDY_BIND_ADDR:-0.0.0.0}:${CADDY_HTTPS_PORT:-443}:443"
+      # HTTP/3 (QUIC). Drop this mapping on hosts where UDP 443 is unusable;
+      # clients then fall back to HTTP/1.1 or HTTP/2 over TCP.
+      - "${CADDY_BIND_ADDR:-0.0.0.0}:${CADDY_HTTPS_PORT:-443}:443/udp"
+    environment:
+      # Active. Deployment values are documented in env.example.
+      CADDY_DOMAIN: ${CADDY_DOMAIN:-localhost}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+      TZ: ${TZ:-UTC}
+      # Extend the bind-mounted base Caddyfile instead of replacing it.
+      CADDY_DOCKER_CADDYFILE_PATH: /etc/caddy/Caddyfile
+
+      # --- Documentation only: Caddy core environment --------------------
+      # Set by the image; keep aligned with the /data and /config volumes if
+      # ever overridden. Any variable used as {$VAR} in the Caddyfile is also
+      # read from the environment.
+      # XDG_DATA_HOME: /data        # certificates, ACME account, local CA
+      # XDG_CONFIG_HOME: /config    # autosaved generated Caddyfile
+      # HOME: /root                 # fallback base dirs (unset in this image)
+
+      # --- Documentation only: caddy-docker-proxy options -----------------
+      # Env var: default. Uncomment here to override; do not add these to
+      # .env (that file carries deployment variables only).
+      # CADDY_DOCKER_MODE: standalone
+      # CADDY_DOCKER_SOCKETS: /var/run/docker.sock   # default: DOCKER_HOST, else this socket
+      # CADDY_DOCKER_CERTS_PATH: ""         # one entry per socket; empty = no client certs
+      # CADDY_DOCKER_APIS_VERSION: ""       # empty = negotiate with the daemon
+      # CADDY_CONTROLLER_NETWORK: ""        # CIDR allowed to configure servers (controller mode)
+      # CADDY_INGRESS_NETWORKS: ""          # empty = networks attached to this container
+      # CADDY_DOCKER_ENVFILE: ""            # KEY=VALUE file loaded into the Caddy process
+      # CADDY_DOCKER_LABEL_PREFIX: caddy
+      # CADDY_DOCKER_PROXY_SERVICE_TASKS: "true"      # Swarm only
+      # CADDY_DOCKER_PROCESS_CADDYFILE: "true"
+      # CADDY_DOCKER_SCAN_STOPPED_CONTAINERS: "false"
+      # CADDY_DOCKER_POLLING_INTERVAL: 30s
+      # CADDY_DOCKER_EVENT_THROTTLE_INTERVAL: 100ms
+      # CADDY_DOCKER_LOG_LEVEL: ""          # empty = Caddy default (INFO)
+      # CADDY_DOCKER_LOG_FORMAT: ""         # empty = Caddy default (console)
+      # CADDY_ADMIN: localhost:2019         # or "off" to disable the admin API
+      # CADDY_DOCKER_NO_SCOPE: "false"      # set "true" for Podman
+    volumes:
+      # Exception to the no-bind-mount rule: read-only config edited on the
+      # host. The proxy re-reads it on its 30s poll; label changes arrive via
+      # Docker events. Do not run `caddy reload --config` manually.
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Required by caddy-docker-proxy to read labels and container addresses.
+      # Read-only socket; still grants Docker API access, so keep it local.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # State (certificates, OCSP staples) and autosaved config. Named volumes.
+      - caddy-data:/data
+      - caddy-config:/config
+    # The proxy image is scratch-based: no shell, no wget, so the admin-API
+    # healthcheck cannot run. Probe from the host instead (README).
+    healthcheck:
+      disable: true
+    # Host-specific external networks (macvlan LAN, shared proxies) are added
+    # by a deploy-time overlay rendered by Ansible; the committed base stays
+    # on the default network. See README "Network".
+
+volumes:
+  # Named volumes only; the Caddyfile and Docker socket bind mounts above are
+  # the documented exceptions.
+  caddy-data:
+  caddy-config:

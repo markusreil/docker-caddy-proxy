@@ -1,0 +1,46 @@
+# Caddyfile — https://caddyserver.com/docs/caddyfile
+#
+# Environment placeholders use {$NAME:default} and are fed by compose from
+# .env. The proxy re-reads this file on its 30s poll; do not run
+# `caddy reload --config` manually — that would replace the generated config
+# that includes the label-defined sites.
+
+# Global options: uncomment per deployment.
+# {
+# 	# ACME account email; required for public certificates.
+# 	email {$ACME_EMAIL}
+# 	# LAN-only alternative to ACME: issue from Caddy's internal CA instead.
+# 	# local_certs
+# }
+
+# Default site: serves a placeholder until a real site is configured.
+# localhost gets a certificate from the internal CA automatically; any other
+# local name needs `tls internal` here (or global `local_certs` above).
+{$CADDY_DOMAIN:localhost} {
+	encode zstd gzip
+	respond "Caddy is up. Edit Caddyfile to serve your site." 200
+	log
+	tls internal
+}
+
+# --- Examples -------------------------------------------------------------
+
+# Reverse proxy to another compose service (same Docker network):
+#
+# app.example.internal {
+# 	reverse_proxy app:8080
+# }
+
+# Static files from the caddy-data volume (put content under /srv there):
+#
+# files.example.internal {
+# 	root * /srv
+# 	file_server
+# 	encode zstd gzip
+# }
+
+# Redirect apex to www:
+#
+# example.com {
+# 	redir https://www.example.com{uri} permanent
+# }

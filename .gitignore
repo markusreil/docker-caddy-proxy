@@ -1,0 +1,12 @@
+# Local configuration and secrets
+.env
+.env.*
+
+# Deployment-rendered overlays (Ansible)
+compose.*.generated.yml
+
+# Backups, logs, editor noise
+backups/
+*.log
+.idea/
+.vscode/
