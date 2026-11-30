@@ -21,6 +21,7 @@ non-Docker sites.
 | `compose.test.yml` | Test overlay: two label-configured backends |
 | `Caddyfile` | Read-only base config, extended with label-generated sites |
 | `env.example` | Documented template; copy to `.env` |
+| `test/` | Robot contract/mechanism suites; reports in `test/out` (gitignored) |
 | `caddy-data`, `caddy-config` | Named volumes for certificates / generated config |
 | `docs/docker-compose-guidelines.md` | Stack conventions; basis for the compose scaffolding skill |
 
@@ -63,10 +64,32 @@ commented entries under `environment:` in `compose.yml`.
 
 ## Network
 
-The committed stack is host-agnostic: `caddy` runs only on the project's
-default network. Host-specific external networks — LAN macvlan segments,
-shared proxy networks — are rendered per deployment by Ansible into an overlay
-that is not committed (gitignored as `compose.*.generated.yml`).
+`caddy` joins the stack's default network and `web-proxy`, the stable
+cross-project ingress network owned by this stack. Downstream projects attach
+to it as external and put their ingress labels there:
+
+```yaml
+# downstream compose.yml
+services:
+  app:
+    networks:
+      - web-proxy
+
+networks:
+  web-proxy:
+    external: true
+```
+
+`web-proxy` has a fixed-name default (`WEB_PROXY_NETWORK`, default
+`web-proxy`) so consumers can reference it; a deployment that renames it must
+set the same name in every downstream project. Docker refuses to remove it
+while any consumer endpoint exists, so `docker compose down` on this stack
+leaves it in place while backends are attached; it is recreated by the next
+`up` on a fresh host.
+
+Host-specific external networks — LAN macvlan segments, extra shared
+segments — are still rendered per deployment by Ansible into an overlay that is
+not committed (gitignored as `compose.*.generated.yml`).
 
 Example rendered overlay:
 
@@ -110,23 +133,44 @@ traffic over the parent interface needs a macvlan shim interface.
 
 ## Publishing a service
 
-Put the service on the stack's default network and add labels; labels map to
-Caddyfile directives (`caddy` is the site address):
+Put the service on `web-proxy` (or the stack's own default network for
+same-project test services) and add labels; labels map to Caddyfile directives
+(`caddy` is the site address):
 
 ```yaml
 services:
   app:
     image: example/app:1.2.3
+    networks:
+      - web-proxy
     labels:
+      # HTTP ingress: without caddy.* labels no site is generated.
       caddy: app.localhost
       caddy.tls: internal
       caddy.reverse_proxy: "{{upstreams 8080}}"
+      # Dashboard: independent of ingress; without homepage.* labels the
+      # service is not listed.
+      homepage.group: Apps
+      homepage.name: Example
+      homepage.icon: example.svg
+      homepage.href: https://app.localhost/
+      homepage.description: Example service
+
+networks:
+  web-proxy:
+    external: true
 ```
 
+- Ingress is opt-in: the proxy ignores services without `caddy.*` labels.
+- Dashboard visibility is independent: `homepage.*` labels are read by the
+  homepage dashboard only; they do not affect proxying. Add only the keys the
+  service needs (group, name, icon, href, description, widget).
 - `{{upstreams 8080}}` resolves the container address on the ingress network.
+- The base `Caddyfile` is extended, not replaced: the proxy appends the
+  label-generated sites (`CADDY_DOCKER_CADDYFILE_PATH`).
 - Ingress networks default to the networks attached to the `caddy` container
-  (this stack's default network). Set `CADDY_INGRESS_NETWORKS` explicitly if
-  the stack grows additional networks.
+  (`default` and `web-proxy`). Set `CADDY_INGRESS_NETWORKS` explicitly if that
+  scope should be narrowed.
 - Label changes apply on Docker events. Base `Caddyfile` changes are re-read
   on the proxy's 30s poll.
 - Validate the base file with
@@ -171,6 +215,13 @@ Restore the normal stack with `COMPOSE_FILE=compose.yml`.
   Export `/data/caddy/pki/authorities/local/root.crt` from the `caddy-data`
   volume to trust it on clients.
 
+Certificates are **per host** by default; the internal CA issues each hostname
+without DNS validation. Wildcards (e.g. `*.home.arpa`) are opt-in: a wildcard
+site block covers one label only and makes Caddy terminate TLS for
+unconfigured names too. `tls_automate_names` (Caddy 2.11.6+) is not available
+in the pinned image (Caddy 2.11.4); Caddy ≥2.10 reuses a managed wildcard for
+configured subdomains.
+
 ## Operations
 
 ```sh
@@ -189,7 +240,43 @@ docker run --rm --volumes-from "$(docker compose ps -q caddy)" \
   tar czf /backup/caddy-data-$(date +%F).tgz -C /data .
 ```
 
+Image upgrade: diff the pinned tag, run `docker compose config -q` and
+`docker compose up -d --wait`, validate the base `Caddyfile`, then restart
+caddy (or wait for the 30s poll).
+
 Conventions and pre-flight checks: `docs/docker-compose-guidelines.md`.
+
+## Tests
+
+`test/test.sh` runs the Robot suites — contract over the checked-in
+`compose.yml`/`Caddyfile`, plus mechanism suites using fixtures — and writes
+reports to `test/out`. Details: `docs/docker-compose-guidelines.md` → Testing.
+
+## Project-specific notes
+
+This stack follows the generic conventions in
+`docs/docker-compose-guidelines.md`. The exceptions and decisions specific to
+this project are recorded here.
+
+### Bind-mount exceptions
+
+| Mount | Mode | Justification |
+|---|---|---|
+| `./Caddyfile:/etc/caddy/Caddyfile` | `ro` | Human-edited base config; reviewable in git, reloadable without rebuilding an image. No secrets or state. |
+| `/var/run/docker.sock:/var/run/docker.sock` | `ro` | `caddy-docker-proxy` reads container labels and addresses. Read-only still exposes the Docker API; the host stays single-tenant. |
+
+Robot fixtures use the same read-only pattern with a `Caddyfile` under
+`test/fixtures`.
+
+### Decision log
+
+| Date | Decision | Rationale |
+|---|---|---|
+| 2026-11-28 | Label-driven ingress is the base design: `lucaslorentz/caddy-docker-proxy:2.13.1-alpine` in `compose.yml`, Docker socket read-only. Test backends pin `hashicorp/http-echo:1.0.0` and stay in `compose.test.yml`. | Plain Caddy cannot read labels; test services remain isolated. |
+| 2026-11-30 | The edge stack owns the `web-proxy` network (env-parameterized name, default `web-proxy`); downstream projects reference it as external with the same name. | At most one proxy forwards traffic, so the network's only user is the edge; ownership keeps creation coupled to its consumer and avoids the boot-time external-network dependency seen before. |
+| 2026-11-28 | Scratch-based images (proxy, http-echo) declare no healthcheck; probes run from the host. | No shell or probe binary in the image; a fake process check would hide failures. |
+| 2026-11-29 | Local TLS uses per-host certificates; wildcards are opt-in. | Internal CA issues per-host certs without DNS or rate limits; a wildcard adds a catch-all site and only pays off at scale. |
+| 2026-11-28 | TLS mode is an explicit deployment choice: ACME for public names, `caddy.tls: internal` or `local_certs` for LAN. | Avoids silently attempting ACME on internal names; LAN deployments have no inbound internet. |
 
 ## Known warnings
 

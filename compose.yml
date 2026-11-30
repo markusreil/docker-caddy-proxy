@@ -58,6 +58,14 @@ services:
       # CADDY_DOCKER_LOG_FORMAT: ""         # empty = Caddy default (console)
       # CADDY_ADMIN: localhost:2019         # or "off" to disable the admin API
       # CADDY_DOCKER_NO_SCOPE: "false"      # set "true" for Podman
+    labels:
+      # Homepage dashboard opt-in, independent of ingress. The URL follows the
+      # configured base site; the rest is display metadata.
+      homepage.group: Infrastructure
+      homepage.name: Caddy
+      homepage.icon: caddy.svg
+      homepage.href: https://${CADDY_DOMAIN:-localhost}/
+      homepage.description: Label-driven reverse proxy
     volumes:
       # Exception to the no-bind-mount rule: read-only config edited on the
       # host. The proxy re-reads it on its 30s poll; label changes arrive via
@@ -73,12 +81,25 @@ services:
     # healthcheck cannot run. Probe from the host instead (README).
     healthcheck:
       disable: true
-    # Host-specific external networks (macvlan LAN, shared proxies) are added
-    # by a deploy-time overlay rendered by Ansible; the committed base stays
-    # on the default network. See README "Network".
+    networks:
+      # `default` carries the stack's own services (and the test overlay).
+      # `web-proxy` is the stable cross-project ingress network this stack
+      # owns; downstream projects attach to it as external.
+      - default
+      - web-proxy
+    # Host-specific external networks (e.g. the macvlan LAN) are added by a
+    # deploy-time overlay rendered by Ansible. See README "Network".
 
 volumes:
   # Named volumes only; the Caddyfile and Docker socket bind mounts above are
   # the documented exceptions.
   caddy-data:
   caddy-config:
+
+networks:
+  # Owned by this stack (not external). The fixed-name default lets downstream
+  # projects reference it as `external: true`; deployments may rename it with
+  # WEB_PROXY_NETWORK (downstream must use the same name). Docker refuses to
+  # remove it while consumer endpoints exist.
+  web-proxy:
+    name: ${WEB_PROXY_NETWORK:-web-proxy}

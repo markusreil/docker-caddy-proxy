@@ -5,6 +5,10 @@
 # Deployment-rendered overlays (Ansible)
 compose.*.generated.yml
 
+# Robot Framework test artifacts
+test/out/
+test/.venv/
+
 # Backups, logs, editor noise
 backups/
 *.log

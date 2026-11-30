@@ -1,0 +1,17 @@
+# Test-only overlay: adds a downstream http-echo backend and replaces the
+# Caddyfile mount by target. Compose merges volume lists by target, so the
+# socket and state mounts are inherited from compose.yml. Network names come
+# from WEB_PROXY_NETWORK, set by the suite; no live web-proxy is touched.
+services:
+  caddy:
+    volumes:
+      - ${TEST_FIXTURES:?TEST_FIXTURES must point at test/fixtures}/Caddyfile:/etc/caddy/Caddyfile:ro
+
+  app:
+    image: hashicorp/http-echo:1.0.0
+    command: ["-listen=:8080", "-text=hello from downstream"]
+    restart: "no"
+    labels:
+      caddy: app.localhost
+      caddy.tls: internal
+      caddy.reverse_proxy: "{{upstreams 8080}}"
