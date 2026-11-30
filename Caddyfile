@@ -31,7 +31,7 @@
 # 	reverse_proxy app:8080
 # }
 
-# Static files from the caddy-data volume (put content under /srv there):
+# Static files from a volume mounted at /srv:
 #
 # files.example.internal {
 # 	root * /srv

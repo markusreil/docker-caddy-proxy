@@ -1,4 +1,4 @@
-# Conventions and rationale: docs/docker-compose-guidelines.md
+# Label-driven Caddy edge; project-specific notes in README.md.
 name: ${COMPOSE_PROJECT_NAME:-caddy}
 
 x-defaults: &defaults

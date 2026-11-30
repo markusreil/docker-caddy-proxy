@@ -23,13 +23,11 @@ non-Docker sites.
 | `env.example` | Documented template; copy to `.env` |
 | `test/` | Robot contract/mechanism suites; reports in `test/out` (gitignored) |
 | `caddy-data`, `caddy-config` | Named volumes for certificates / generated config |
-| `docs/docker-compose-guidelines.md` | Stack conventions; basis for the compose scaffolding skill |
 
 ## Run
 
 ```sh
 cp env.example .env && chmod 600 .env
-$EDITOR .env            # set CADDY_DOMAIN at minimum
 docker compose up -d --wait
 curl -k https://localhost/
 ```
@@ -43,8 +41,8 @@ above is the probe (expect the "Caddy is up" placeholder from `Caddyfile`).
 
 The default site answers `https://localhost` with a certificate from Caddy's
 internal CA, so browsers show a trust warning until that CA is installed.
-Set `CADDY_DOMAIN` to a real name and enable the `email` global option in
-`Caddyfile` to use ACME.
+To serve a real name, set `CADDY_DOMAIN` in `.env` before the first start and
+enable the `email` global option in `Caddyfile` to use ACME.
 
 ## Configuration
 
@@ -55,6 +53,10 @@ Set `CADDY_DOMAIN` to a real name and enable the `email` global option in
 - `CADDY_BIND_ADDR` — bind address for published ports; `127.0.0.1` for
   loopback-only, default all interfaces.
 - `CADDY_HTTP_PORT` / `CADDY_HTTPS_PORT` — host ports, defaults `80`/`443`.
+- `COMPOSE_PROJECT_NAME` — project name; prefixes volumes and networks
+  (default `caddy`).
+- `WEB_PROXY_NETWORK` — name of the owned cross-project ingress network
+  (default `web-proxy`).
 - `TZ` — container timezone, default `UTC`.
 
 All optional values are commented out in `env.example` with their defaults;
@@ -230,8 +232,9 @@ docker compose restart caddy          # also re-reads the base Caddyfile
 docker compose down                   # volumes are kept
 ```
 
-State lives in named volumes; back them up from a throwaway container rather
-than by copying container filesystems:
+Certificate and CA state lives in `caddy-data` (`caddy-config` is regenerated);
+back it up from a throwaway container rather than by copying container
+filesystems:
 
 ```sh
 mkdir -p backups
@@ -241,22 +244,19 @@ docker run --rm --volumes-from "$(docker compose ps -q caddy)" \
 ```
 
 Image upgrade: diff the pinned tag, run `docker compose config -q` and
-`docker compose up -d --wait`, validate the base `Caddyfile`, then restart
-caddy (or wait for the 30s poll).
-
-Conventions and pre-flight checks: `docs/docker-compose-guidelines.md`.
+`docker compose up -d --wait`, validate the base `Caddyfile` with the new
+image, then probe the surface.
 
 ## Tests
 
 `test/test.sh` runs the Robot suites — contract over the checked-in
 `compose.yml`/`Caddyfile`, plus mechanism suites using fixtures — and writes
-reports to `test/out`. Details: `docs/docker-compose-guidelines.md` → Testing.
+reports to `test/out`.
 
 ## Project-specific notes
 
-This stack follows the generic conventions in
-`docs/docker-compose-guidelines.md`. The exceptions and decisions specific to
-this project are recorded here.
+This stack follows the cluster-wide compose conventions. The exceptions and
+decisions specific to this project are recorded here.
 
 ### Bind-mount exceptions
 
@@ -265,8 +265,14 @@ this project are recorded here.
 | `./Caddyfile:/etc/caddy/Caddyfile` | `ro` | Human-edited base config; reviewable in git, reloadable without rebuilding an image. No secrets or state. |
 | `/var/run/docker.sock:/var/run/docker.sock` | `ro` | `caddy-docker-proxy` reads container labels and addresses. Read-only still exposes the Docker API; the host stays single-tenant. |
 
-Robot fixtures use the same read-only pattern with a `Caddyfile` under
+Mechanism fixtures use the same read-only pattern with a `Caddyfile` under
 `test/fixtures`.
+
+### Dashboard labels
+
+The `caddy` service opts into homepage with its own labels; `homepage.href`
+follows `CADDY_DOMAIN`. Backends opt in independently with their `homepage.*`
+labels (see Publishing a service).
 
 ### Decision log
 

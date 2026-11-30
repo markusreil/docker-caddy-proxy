@@ -4,7 +4,7 @@
 #
 # No caddy override: the base stack's caddy-docker-proxy reads these labels,
 # generates the sites, and reloads without downtime. The backends share the
-# stack's default network, which is the proxy's ingress network.
+# stack's default network, one of the proxy's ingress networks.
 
 services:
   backend-1:
