@@ -66,9 +66,13 @@ commented entries under `environment:` in `compose.yml`.
 
 ## Network
 
+### Shared ingress network
+
 `caddy` joins the stack's default network and `web-proxy`, the stable
-cross-project ingress network owned by this stack. Downstream projects attach
-to it as external and put their ingress labels there:
+cross-project ingress network owned by this stack. Only one caddy instance in
+the cluster owns the bridged path; additional instances stay off it (see
+Multiple instances and VLANs). Downstream projects attach to `web-proxy` as
+external and put their ingress labels there:
 
 ```yaml
 # downstream compose.yml
@@ -89,9 +93,21 @@ while any consumer endpoint exists, so `docker compose down` on this stack
 leaves it in place while backends are attached; it is recreated by the next
 `up` on a fresh host.
 
+### Macvlan
+
 Host-specific external networks — LAN macvlan segments, extra shared
 segments — are still rendered per deployment by Ansible into an overlay that is
-not committed (gitignored as `compose.*.generated.yml`).
+not committed (gitignored as `compose.*.generated.yml`). The macvlan network
+itself must already exist on the host, e.g.:
+
+```sh
+docker network create -d macvlan \
+  --subnet=<subnet> --gateway=<gateway> \
+  --ip-range=<docker-pool> -o parent=<parent-interface> <macvlan-network>
+```
+
+The subnet/gateway/pool and parent must match the host's L2 segment; Docker
+IPAM allocates container addresses from the pool (there is no DHCP).
 
 Example rendered overlay:
 
@@ -100,12 +116,12 @@ services:
   caddy:
     networks:
       - default
-      - servers
+      - macvlan
 
 networks:
-  servers:
+  macvlan:
     external: true
-    name: ${SERVERS_NETWORK:-servers}
+    name: ${MACVLAN_NETWORK:-macvlan}
 ```
 
 The deployed `.env` lists it after the base file:
@@ -125,13 +141,55 @@ Pin it when DNS or firewall rules need stability:
 ```yaml
     networks:
       default:
-      servers:
-        ipv4_address: 10.1.51.10   # inside the network's Docker IP range
+      macvlan:
+        ipv4_address: <macvlan-ip>   # inside the network's Docker IP range
 ```
 
 Keep the pinned address outside the router's DHCP pool. The macvlan IP is
 reachable from the LAN, not from the Docker host itself: host↔container
 traffic over the parent interface needs a macvlan shim interface.
+
+A container attached to a macvlan network cannot publish host ports: Docker
+disables port mappings for it (`macvlan driver does not support port
+mappings`). In macvlan mode clients reach caddy on its macvlan IP; the
+published ports in the base file are inert. Pin the macvlan address when DNS
+or firewall rules need stability.
+
+Backends do not need a macvlan attachment to be proxied; keep them on the
+bridge/shared ingress network. Macvlan is only caddy's client-facing path.
+
+### Direct exposure (bypassing caddy)
+
+Macvlan membership does not force services through the proxy. Both direct
+paths remain available:
+
+- **Bridged host interface:** publish a service's port on the host
+  (`ports: ["0.0.0.0:8080:8080"]`) and reach it at the host IP; no labels.
+- **Macvlan:** attach the service itself to the external network; Docker
+  assigns an address (pin `ipv4_address` for stability) and clients use that
+  IP directly. Use the macvlan IP, not host port publishing, which is
+  unavailable for macvlan-attached containers.
+
+Direct paths are independent of proxying; the edge only publishes services
+carrying `caddy.*` labels on its ingress networks.
+
+### Multiple instances and VLANs
+
+- **One caddy per L2 segment/VLAN.** If backends span VLANs or disjoint
+  networks, deploy a separate caddy compose project per segment, each with its
+  own project name, volumes, ports, and macvlan network.
+- **Never attach one caddy to multiple macvlans.** Multiple macvlan
+  attachments cause default-route/egress ambiguity and cross-VLAN traffic
+  inside the proxy.
+- **Only one instance owns the shared default/bridged ingress.** One caddy is
+  responsible for `web-proxy` (and its published host ports). Additional
+  instances should be macvlan-only, or use their own distinct bridge networks;
+  sharing the bridge ingress produces duplicate sites and host-port conflicts.
+  The bridge owner must not join a macvlan network: Docker disables port
+  mappings for macvlan-attached containers, so the two roles belong on
+  separate instances.
+- Each instance manages only the labels/backends reachable on its own ingress
+  networks; keep `CADDY_INGRESS_NETWORKS` scoped accordingly when in doubt.
 
 ## Publishing a service
 
@@ -251,7 +309,10 @@ image, then probe the surface.
 
 `test/test.sh` runs the Robot suites — contract over the checked-in
 `compose.yml`/`Caddyfile`, plus mechanism suites using fixtures — and writes
-reports to `test/out`.
+reports to `test/out`. Mechanism suites cover default-network label routing
+and macvlan ingress. The macvlan suite creates a disposable TEST-NET network on
+the default-route interface (override with `MACVLAN_PARENT`) and skips when
+macvlan is unavailable.
 
 ## Project-specific notes
 

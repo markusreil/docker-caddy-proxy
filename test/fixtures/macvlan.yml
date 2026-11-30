@@ -1,0 +1,23 @@
+# Mechanism overlay: caddy joins an external macvlan network and receives an
+# address from its IPAM pool. The backend stays on the bridge network; the
+# client runs on the macvlan network.
+services:
+  caddy:
+    networks:
+      - macvlan
+    volumes:
+      - ${TEST_FIXTURES:?TEST_FIXTURES must point at test/fixtures}/Caddyfile:/etc/caddy/Caddyfile:ro
+
+  app:
+    image: hashicorp/http-echo:1.0.0
+    command: ["-listen=:8080", "-text=hello via macvlan"]
+    restart: "no"
+    labels:
+      caddy: macvlan.localhost
+      caddy.tls: internal
+      caddy.reverse_proxy: "{{upstreams 8080}}"
+
+networks:
+  macvlan:
+    external: true
+    name: ${TEST_MACVLAN_NETWORK:?TEST_MACVLAN_NETWORK is required}
