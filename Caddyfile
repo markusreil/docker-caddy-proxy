@@ -12,6 +12,10 @@
 # 	# LAN-only alternative to ACME: issue from Caddy's internal CA instead.
 # 	# local_certs
 # }
+# Local cluster: issue from Caddy's internal CA for all sites (*.localhost).
+{
+	local_certs
+}
 
 # Default site: serves a placeholder until a real site is configured.
 # localhost gets a certificate from the internal CA automatically; any other

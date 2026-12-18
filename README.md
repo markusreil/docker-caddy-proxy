@@ -11,14 +11,12 @@ non-Docker sites.
 | Service | Image | Purpose |
 |---|---|---|
 | `caddy` | `lucaslorentz/caddy-docker-proxy:2.13.1-alpine` | Label-driven edge on `80`, `443` (TCP + UDP/QUIC) |
-| `backend-1`, `backend-2` | `hashicorp/http-echo:1.0.0` | Test-only static responders (`compose.test.yml`) |
 
 ## Layout
 
 | Path | Purpose |
 |---|---|
 | `compose.yml` | Base stack: edge, base Caddyfile, Docker socket, volumes |
-| `compose.test.yml` | Test overlay: two label-configured backends |
 | `Caddyfile` | Read-only base config, extended with label-generated sites |
 | `env.example` | Documented template; copy to `.env` |
 | `test/` | Robot contract/mechanism suites; reports in `test/out` (gitignored) |
@@ -242,29 +240,6 @@ The proxy reads the Docker API through a read-only socket mount. That is
 inherent to label discovery; keep the host single-tenant or front the socket
 with a socket proxy if that changes.
 
-## Test overlay
-
-`compose.test.yml` adds two static backends whose labels generate their
-sites. It overrides nothing in the base stack; the edge picks them up.
-
-| Service | Image | Response / site |
-|---|---|---|
-| `backend-1` | `hashicorp/http-echo:1.0.0` | `hello from backend-1` at `backend-1.localhost` |
-| `backend-2` | `hashicorp/http-echo:1.0.0` | `hello from backend-2` at `backend-2.localhost` |
-
-Select the overlay in `.env` (the base file stays first):
-
-```sh
-COMPOSE_FILE=compose.yml:compose.test.yml
-docker compose up -d --wait
-curl -k --resolve backend-1.localhost:443:127.0.0.1 https://backend-1.localhost/
-curl -k --resolve backend-2.localhost:443:127.0.0.1 https://backend-2.localhost/
-```
-
-Expected bodies: `hello from backend-1`, `hello from backend-2`. If
-`CADDY_HTTPS_PORT` is not `443`, use that port in both `--resolve` and the URL.
-Restore the normal stack with `COMPOSE_FILE=compose.yml`.
-
 ## TLS
 
 - **Public names:** enable the `email` global option; Caddy obtains and renews
@@ -339,7 +314,7 @@ labels (see Publishing a service).
 
 | Date | Decision | Rationale |
 |---|---|---|
-| 2026-11-28 | Label-driven ingress is the base design: `lucaslorentz/caddy-docker-proxy:2.13.1-alpine` in `compose.yml`, Docker socket read-only. Test backends pin `hashicorp/http-echo:1.0.0` and stay in `compose.test.yml`. | Plain Caddy cannot read labels; test services remain isolated. |
+| 2026-11-28 | Label-driven ingress is the base design: `lucaslorentz/caddy-docker-proxy:2.13.1-alpine` in `compose.yml`, Docker socket read-only. Test backends pin `hashicorp/http-echo:1.0.0` in `test/fixtures/`. | Plain Caddy cannot read labels; test services remain isolated. |
 | 2026-11-30 | The edge stack owns the `web-proxy` network (env-parameterized name, default `web-proxy`); downstream projects reference it as external with the same name. | At most one proxy forwards traffic, so the network's only user is the edge; ownership keeps creation coupled to its consumer and avoids the boot-time external-network dependency seen before. |
 | 2026-11-28 | Scratch-based images (proxy, http-echo) declare no healthcheck; probes run from the host. | No shell or probe binary in the image; a fake process check would hide failures. |
 | 2026-11-29 | Local TLS uses per-host certificates; wildcards are opt-in. | Internal CA issues per-host certs without DNS or rate limits; a wildcard adds a catch-all site and only pays off at scale. |
