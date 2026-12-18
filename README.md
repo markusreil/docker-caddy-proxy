@@ -3,8 +3,8 @@
 Docker Compose project for [Caddy](https://caddyserver.com/) as a label-driven
 reverse proxy: [`caddy-docker-proxy`](https://github.com/lucaslorentz/caddy-docker-proxy)
 reads container labels, generates site blocks, and reloads Caddy without
-downtime. The bind-mounted `Caddyfile` supplies global options and
-non-Docker sites.
+downtime. The base `Caddyfile` is baked into the image at build time (see
+`Dockerfile`) and supplies global options and non-Docker sites.
 
 ## Services
 
@@ -16,8 +16,11 @@ non-Docker sites.
 
 | Path | Purpose |
 |---|---|
-| `compose.yml` | Base stack: edge, base Caddyfile, Docker socket, volumes |
-| `Caddyfile` | Read-only base config, extended with label-generated sites |
+| `compose.yml` | Base stack: edge, base Caddyfile (built into image), Docker socket, volumes |
+| `Dockerfile` | Build stage selecting the base Caddyfile from build args |
+| `Caddyfile` | Default base config (local_certs on) |
+| `Caddyfile.acme` | Base config for public ACME certificates (local_certs off) |
+| `Caddyfile.custom-ca` | Base config issuing from an existing CA (ca.crt + ca.key) |
 | `env.example` | Documented template; copy to `.env` |
 | `test/` | Robot contract/mechanism suites; reports in `test/out` (gitignored) |
 | `caddy-data`, `caddy-config` | Named volumes for certificates / generated config |
@@ -56,6 +59,12 @@ enable the `email` global option in `Caddyfile` to use ACME.
 - `WEB_PROXY_NETWORK` — name of the owned cross-project ingress network
   (default `web-proxy`).
 - `TZ` — container timezone, default `UTC`.
+- `LOCAL_CERTS` — build-time switch for the base config: `true` uses
+  Caddy's internal CA (`Caddyfile`), `false` uses ACME (`Caddyfile.acme`).
+  Default `true`.
+- `CA_CERT_PATH` / `CA_KEY_PATH` — when set, build uses
+  `Caddyfile.custom-ca` and bind-mounts these files into the container
+  (CA with `pathlen >= 1`, or use the built-in `sign_with_root` variant).
 
 All optional values are commented out in `env.example` with their defaults;
 uncomment only the ones being overridden. The complete Caddy and
@@ -229,8 +238,9 @@ networks:
 - Ingress networks default to the networks attached to the `caddy` container
   (`default` and `web-proxy`). Set `CADDY_INGRESS_NETWORKS` explicitly if that
   scope should be narrowed.
-- Label changes apply on Docker events. Base `Caddyfile` changes are re-read
-  on the proxy's 30s poll.
+- Label changes apply on Docker events. Base `Caddyfile` changes require a
+  rebuild (`docker compose up -d --build`) because the file is baked into
+  the image.
 - Validate the base file with
   `docker compose exec caddy caddy validate --config /etc/caddy/Caddyfile`.
   Do **not** run `caddy reload --config` manually: it replaces the generated
@@ -249,6 +259,9 @@ with a socket proxy if that changes.
   issues certificates, no ACME and no inbound internet access required.
   Export `/data/caddy/pki/authorities/local/root.crt` from the `caddy-data`
   volume to trust it on clients.
+To issue from an existing CA instead, use `Caddyfile.custom-ca`: it
+configures the `pki` app with the supplied `ca.crt`/`ca.key` and enables
+`local_certs`. Mount the CA files as shown in that file.
 
 Certificates are **per host** by default; the internal CA issues each hostname
 without DNS validation. Wildcards (e.g. `*.home.arpa`) are opt-in: a wildcard
@@ -261,7 +274,7 @@ configured subdomains.
 
 ```sh
 docker compose logs -f caddy          # JSON access logs go to stdout
-docker compose restart caddy          # also re-reads the base Caddyfile
+docker compose up -d --build          # rebuild after base Caddyfile changes
 docker compose down                   # volumes are kept
 ```
 
@@ -298,7 +311,8 @@ decisions specific to this project are recorded here.
 
 | Mount | Mode | Justification |
 |---|---|---|
-| `./Caddyfile:/etc/caddy/Caddyfile` | `ro` | Human-edited base config; reviewable in git, reloadable without rebuilding an image. No secrets or state. |
+| `${CA_CERT_PATH}:/etc/caddy/ca.crt` | `ro` | Existing CA certificate for the custom-CA variant (only when `CA_CERT_PATH` is set). |
+| `${CA_KEY_PATH}:/etc/caddy/ca.key` | `ro` | Existing CA private key for the custom-CA variant (only when `CA_KEY_PATH` is set). |
 | `/var/run/docker.sock:/var/run/docker.sock` | `ro` | `caddy-docker-proxy` reads container labels and addresses. Read-only still exposes the Docker API; the host stays single-tenant. |
 
 Mechanism fixtures use the same read-only pattern with a `Caddyfile` under

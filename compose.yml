@@ -15,7 +15,13 @@ services:
     <<: *defaults
     # Label-driven edge: reads container labels, appends the generated sites to
     # the base Caddyfile, and reloads Caddy without downtime.
-    image: lucaslorentz/caddy-docker-proxy:2.13.1-alpine
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        LOCAL_CERTS: ${LOCAL_CERTS:-true}
+        USE_CUSTOM_CA: ${CA_CERT_PATH:+true}
+    image: caddy-proxy:${COMPOSE_PROJECT_NAME:-caddy}
     ports:
       - "${CADDY_BIND_ADDR:-0.0.0.0}:${CADDY_HTTP_PORT:-80}:80"
       - "${CADDY_BIND_ADDR:-0.0.0.0}:${CADDY_HTTPS_PORT:-443}:443"
@@ -67,10 +73,9 @@ services:
       homepage.href: https://${CADDY_DOMAIN:-localhost}/
       homepage.description: Label-driven reverse proxy
     volumes:
-      # Exception to the no-bind-mount rule: read-only config edited on the
-      # host. The proxy re-reads it on its 30s poll; label changes arrive via
-      # Docker events. Do not run `caddy reload --config` manually.
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # CA material for the custom-CA variant (ignored otherwise).
+      - ${CA_CERT_PATH:-/dev/null}:/etc/caddy/ca.crt:ro
+      - ${CA_KEY_PATH:-/dev/null}:/etc/caddy/ca.key:ro
       # Required by caddy-docker-proxy to read labels and container addresses.
       # Read-only socket; still grants Docker API access, so keep it local.
       - /var/run/docker.sock:/var/run/docker.sock:ro

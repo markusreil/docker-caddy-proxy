@@ -1,0 +1,7 @@
+.git
+test/.venv
+test/out
+.env
+.env.*
+backups
+*.log

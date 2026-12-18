@@ -43,16 +43,6 @@ Certificate Is Issued By The Local CA
     Should Contain    ${result.stdout}    Caddy Local Authority
     Should Contain    ${result.stdout}    DNS:${BASE_HOST}
 
-Checked-in Caddyfile Is Mounted
-    [Documentation]    Guards the contract: tests must not use a fixture here.
-    ${container}=    Get Caddy Container
-    ${format}=    Set Variable    {{range .Mounts}}{{if eq .Destination "/etc/caddy/Caddyfile"}}{{.Source}}{{end}}{{end}}
-    ${result}=    Run Process    docker    inspect    --format    ${format}    ${container}
-    Check Process Succeeded    ${result}
-    ${source}=    Strip String    ${result.stdout}
-    ${expected}=    Normalize Path    ${ROOT}${/}Caddyfile
-    Should Be Equal    ${source}    ${expected}
-
 *** Keywords ***
 Start Test Stack
     Set Environment Variable    COMPOSE_PROJECT_NAME    ${PROJECT}

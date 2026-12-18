@@ -1,0 +1,16 @@
+# Caddyfile.acme — public certificates via ACME (local_certs off).
+#
+# Use this variant for publicly reachable names: enable the global `email`
+# option and let Caddy obtain/renew certificates over HTTP-01 (port 80) or
+# TLS-ALPN (port 443). No internal CA is used.
+
+{
+	# ACME account email; uncomment and set ACME_EMAIL for public certificates.
+	# email {$ACME_EMAIL}
+}
+
+{$CADDY_DOMAIN:localhost} {
+	encode zstd gzip
+	respond "Caddy is up." 200
+	log
+}

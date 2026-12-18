@@ -1,0 +1,73 @@
+# Caddyfile.custom-ca — issue certificates from an existing CA (ca.crt + ca.key)
+#
+# Use this instead of the default Caddyfile when you already own a CA and want
+# Caddy to mint leaf certificates from it. Mount the CA material read-only:
+#
+#   volumes:
+#     - ./ca.crt:/etc/caddy/ca.crt:ro
+#     - ./ca.key:/etc/caddy/ca.key:ro
+#     - ./Caddyfile.custom-ca:/etc/caddy/Caddyfile:ro
+#
+# The CA must be a root (or intermediate) with CA:TRUE and a pathLenConstraint
+# that permits issuing an intermediate; Caddy generates its own intermediate
+# signed by the supplied root, so the root private key is required.
+{
+	# Replace Caddy's default "local" CA with the supplied one. Only the root
+	# is given here; Caddy creates the intermediate automatically.
+	pki {
+		ca local {
+			name "Existing Local CA"
+			root {
+				format pem_file
+				cert /etc/caddy/ca.crt
+				key  /etc/caddy/ca.key
+			}
+		}
+	}
+
+	# Issue certificates for every site from this CA instead of ACME.
+	local_certs
+
+	# The proxy image is scratch-based: there is no certutil/JAVA_HOME to
+	# install into, and clients must trust ca.crt manually anyway.
+	skip_install_trust
+}
+
+# Default site.
+{$CADDY_DOMAIN:localhost} {
+	encode zstd gzip
+	respond "Caddy is up (custom CA)." 200
+	log
+	tls internal
+}
+
+# --- Examples -------------------------------------------------------------
+
+# Per-site issuer (when global `local_certs` is not set):
+#
+# app.localhost {
+# 	tls {
+# 		issuer internal {
+# 			ca local
+# 		}
+# 	}
+# 	reverse_proxy app:8080
+# }
+
+# If you are supplying an intermediate instead of (or in addition to) the
+# root, extend the ca block:
+#
+# pki {
+# 	ca local {
+# 		root {
+# 			format pem_file
+# 			cert /etc/caddy/ca.crt
+# 			key  /etc/caddy/ca.key
+# 		}
+# 		intermediate {
+# 			format pem_file
+# 			cert /etc/caddy/intermediate.crt
+# 			key  /etc/caddy/intermediate.key
+# 		}
+# 	}
+# }
