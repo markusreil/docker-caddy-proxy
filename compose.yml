@@ -93,7 +93,10 @@ services:
       - default
       - web-proxy
     # Host-specific external networks (e.g. the macvlan LAN) are added by a
-    # deploy-time overlay rendered by Ansible. See README "Network".
+    # deploy-time overlay rendered by Ansible. When the base list is not the
+    # desired network set, the overlay must replace it with `networks:
+    # !override`; otherwise `default` can remain the default gateway for
+    # macvlan clients. See README "Network".
 
 volumes:
   # Named volumes only; the Caddyfile and Docker socket bind mounts above are

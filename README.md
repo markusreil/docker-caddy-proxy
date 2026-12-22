@@ -75,11 +75,13 @@ commented entries under `environment:` in `compose.yml`.
 
 ### Shared ingress network
 
-`caddy` joins the stack's default network and `web-proxy`, the stable
-cross-project ingress network owned by this stack. Only one caddy instance in
-the cluster owns the bridged path; additional instances stay off it (see
-Multiple instances and VLANs). Downstream projects attach to `web-proxy` as
-external and put their ingress labels there:
+By default `caddy` joins the stack's default network and `web-proxy`, the
+stable cross-project ingress network owned by this stack. A deployment whose
+client-facing ingress is a different network (e.g. macvlan) overrides the
+service's network list with `networks: !override` (see Macvlan). Only one
+caddy instance in the cluster owns the bridged path; additional instances
+stay off it (see Multiple instances and VLANs). Downstream projects attach
+to `web-proxy` as external and put their ingress labels there:
 
 ```yaml
 # downstream compose.yml
@@ -121,15 +123,36 @@ Example rendered overlay:
 ```yaml
 services:
   caddy:
-    networks:
-      - default
-      - macvlan
+    # !override replaces the base `default` + `web-proxy` list instead of
+    # merging into it. List every network this instance needs.
+    networks: !override
+      macvlan: {}          # client-facing ingress (pin ipv4_address if needed)
+      web-proxy: {}        # omit for a macvlan-only instance
 
 networks:
   macvlan:
     external: true
     name: ${MACVLAN_NETWORK:-macvlan}
 ```
+
+`networks: !override` is required whenever the base network list is not the
+set this deployment wants. Compose merges service `networks` by default, so a
+plain overlay that adds `macvlan` leaves `default` and `web-proxy` attached
+too. The container's routing table then has a directly connected route only
+for each attached Docker network; it has no route for the client's LAN subnet
+(e.g. a different VLAN). Replies to such clients use the container's default
+gateway. If that default is a bridge network (`default` or `web-proxy`), the
+reply leaves via the Docker bridge/host instead of the ingress network's
+gateway (the LAN router that actually reaches the client's network). That is
+the wrong path: asymmetric routing that can bypass stateful firewalls or
+break UDP/QUIC. The ingress network's gateway must be the default.
+
+Which network wins the default route depends on the Docker/Compose version:
+`gw_priority` selects it explicitly on Docker ≥28 with Compose ≥2.33.1;
+older engines ignore it and fall back to network-name order. Verify the
+result with `docker inspect`/`ip route` after deploy. For a macvlan-ingress
+instance, make the macvlan network the default gateway (or give it the highest
+`gw_priority`). For a bridge-only instance, `web-proxy` can be the default.
 
 The deployed `.env` lists it after the base file:
 
@@ -143,13 +166,14 @@ attached, so label-configured containers on them are proxied automatically.
 
 Docker's IPAM assigns the macvlan address from the network's subnet/IP range —
 this is not DHCP, and the address can change when the container is recreated.
-Pin it when DNS or firewall rules need stability:
+Pin it when DNS or firewall rules need stability (inside the `!override`
+mapping):
 
 ```yaml
-    networks:
-      default:
+    networks: !override
       macvlan:
         ipv4_address: <macvlan-ip>   # inside the network's Docker IP range
+      web-proxy: {}
 ```
 
 Keep the pinned address outside the router's DHCP pool. The macvlan IP is
@@ -236,8 +260,9 @@ networks:
 - The base `Caddyfile` is extended, not replaced: the proxy appends the
   label-generated sites (`CADDY_DOCKER_CADDYFILE_PATH`).
 - Ingress networks default to the networks attached to the `caddy` container
-  (`default` and `web-proxy`). Set `CADDY_INGRESS_NETWORKS` explicitly if that
-  scope should be narrowed.
+  (the base set is `default` and `web-proxy`; a deployment overlay may replace
+  it with `networks: !override`, e.g. to add macvlan). Set
+  `CADDY_INGRESS_NETWORKS` explicitly if that scope should be narrowed.
 - Label changes apply on Docker events. Base `Caddyfile` changes require a
   rebuild (`docker compose up -d --build`) because the file is baked into
   the image.
@@ -333,6 +358,7 @@ labels (see Publishing a service).
 | 2026-11-28 | Scratch-based images (proxy, http-echo) declare no healthcheck; probes run from the host. | No shell or probe binary in the image; a fake process check would hide failures. |
 | 2026-11-29 | Local TLS uses per-host certificates; wildcards are opt-in. | Internal CA issues per-host certs without DNS or rate limits; a wildcard adds a catch-all site and only pays off at scale. |
 | 2026-11-28 | TLS mode is an explicit deployment choice: ACME for public names, `caddy.tls: internal` or `local_certs` for LAN. | Avoids silently attempting ACME on internal names; LAN deployments have no inbound internet. |
+| 2026-12-23 | Deployment overlays that add a non-bridge ingress (e.g. macvlan) replace caddy's service networks with `networks: !override`, explicitly listing the networks the instance needs. | Compose merges service networks; the container has no route for clients' LAN subnets, so leaving `default` attached can make it the default gateway and send replies via the bridge/host path instead of the ingress network's gateway. |
 
 ## Known warnings
 
