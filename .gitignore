@@ -14,3 +14,5 @@ backups/
 *.log
 .idea/
 .vscode/
+.omp/config.yml
+.omp/config.yml.lock
