@@ -295,6 +295,59 @@ unconfigured names too. `tls_automate_names` (Caddy 2.11.6+) is not available
 in the pinned image (Caddy 2.11.4); Caddy ≥2.10 reuses a managed wildcard for
 configured subdomains.
 
+### Double TLS (HTTPS upstream)
+
+When a downstream server itself serves TLS (self-signed or internal CA), keep
+its TLS enabled and have Caddy terminate the client-facing TLS and re-encrypt
+to the upstream — TLS client→Caddy, TLS Caddy→upstream. This is also required
+for gRPC/HTTP-2 clients: many servers only negotiate HTTP/2 over TLS, so a
+plain-HTTP upstream breaks streaming even though simple HTTP requests work.
+
+Configure it through labels like any other site; no Caddyfile change is
+needed:
+
+```yaml
+services:
+  app:
+    networks:
+      - web-proxy
+    labels:
+      caddy: app.localhost
+      caddy.tls: internal
+      # https:// is explicit: Caddy otherwise assumes plain HTTP upstream.
+      caddy.reverse_proxy: "https://{{upstreams 8443}}"
+      caddy.reverse_proxy.transport: http
+      # Argument-less directive: empty label value emits an empty block line.
+      caddy.reverse_proxy.transport.tls_insecure_skip_verify: ""
+```
+
+That generates:
+
+```caddyfile
+app.localhost {
+	reverse_proxy https://<upstream>:8443 {
+		transport http {
+			tls_insecure_skip_verify
+		}
+	}
+	tls internal
+}
+```
+
+- `tls_insecure_skip_verify` is for self-signed or SAN-less upstream certs;
+  traffic is still encrypted, but Caddy does not authenticate the upstream.
+  If the upstream CA is known, mount it into the caddy container and replace
+  skip-verify with `tls_trusted_ca_certs <path>` (plus `tls_server_name` when
+  the certificate's SAN does not match the upstream address).
+- `transport http` without `versions` keeps Caddy's default HTTP/1.1 + HTTP/2
+  negotiation over TLS, which upstream gRPC servers rely on.
+- The upstream must be reachable on an ingress network attached to caddy
+  (`web-proxy` here) so `{{upstreams 8443}}` resolves; it needs no published
+  ports.
+- Clients connect to the public `https://app.<domain>:443` (explicit `:443`
+  when a client requires a port) and trust Caddy's CA; they never need the
+  upstream certificate.
+
 ## Operations
 
 ```sh
