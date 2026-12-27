@@ -28,8 +28,8 @@
 	# Issue certificates for every site from this CA instead of ACME.
 	local_certs
 
-	# The proxy image is scratch-based: there is no certutil/JAVA_HOME to
-	# install into, and clients must trust ca.crt manually anyway.
+	# The proxy image has no certutil/JAVA_HOME to install into, and clients
+	# must trust ca.crt manually anyway.
 	skip_install_trust
 }
 

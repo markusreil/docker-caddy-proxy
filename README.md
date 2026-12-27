@@ -36,9 +36,13 @@ curl -k https://localhost/
 The compose file set is declared in `.env` (`COMPOSE_FILE`), so overlays are
 added there instead of passing `-f` flags.
 
-The proxy image is scratch-based and has no probe binary, so it declares no
-healthcheck; `up -d --wait` returns when the container is running. The `curl`
-above is the probe (expect the "Caddy is up" placeholder from `Caddyfile`).
+The container healthcheck reads Caddy's admin API
+(`http://127.0.0.1:2019/config/`) with the BusyBox `wget` the image ships, so
+`docker compose up -d --wait` returns once Caddy is running with its config
+loaded (`docker compose ps` shows `healthy`). The `curl` above probes the
+served surface (expect the "Caddy is up" placeholder from `Caddyfile`). The
+probe is independent of the site name and TLS mode; keep Caddy's admin
+listener at its default `localhost:2019` (the healthcheck needs it).
 
 The default site answers `https://localhost` with a certificate from Caddy's
 internal CA, so browsers show a trust warning until that CA is installed.
@@ -408,10 +412,11 @@ labels (see Publishing a service).
 |---|---|---|
 | 2026-11-28 | Label-driven ingress is the base design: `lucaslorentz/caddy-docker-proxy:2.13.1-alpine` in `compose.yml`, Docker socket read-only. Test backends pin `hashicorp/http-echo:1.0.0` in `test/fixtures/`. | Plain Caddy cannot read labels; test services remain isolated. |
 | 2026-11-30 | The edge stack owns the `web-proxy` network (env-parameterized name, default `web-proxy`); downstream projects reference it as external with the same name. | At most one proxy forwards traffic, so the network's only user is the edge; ownership keeps creation coupled to its consumer and avoids the boot-time external-network dependency seen before. |
-| 2026-11-28 | Scratch-based images (proxy, http-echo) declare no healthcheck; probes run from the host. | No shell or probe binary in the image; a fake process check would hide failures. |
+| 2026-11-28 | Scratch-based fixture images (e.g. `http-echo`) declare no healthcheck; probes run from the host. | No shell or probe binary in the image; a fake process check would hide failures. |
 | 2026-11-29 | Local TLS uses per-host certificates; wildcards are opt-in. | Internal CA issues per-host certs without DNS or rate limits; a wildcard adds a catch-all site and only pays off at scale. |
 | 2026-11-28 | TLS mode is an explicit deployment choice: ACME for public names, `caddy.tls: internal` or `local_certs` for LAN. | Avoids silently attempting ACME on internal names; LAN deployments have no inbound internet. |
 | 2026-12-23 | Deployment overlays that add a non-bridge ingress (e.g. macvlan) replace caddy's service networks with `networks: !override`, explicitly listing the networks the instance needs. | Compose merges service networks; the container has no route for clients' LAN subnets, so leaving `default` attached can make it the default gateway and send replies via the bridge/host path instead of the ingress network's gateway. |
+| 2026-12-27 | `caddy` uses an in-container healthcheck: BusyBox `wget` GET on its admin API (`http://127.0.0.1:2019/config/`). | The Alpine-based proxy image ships `busybox` `wget`; the admin API confirms Caddy is running with config loaded regardless of site name or TLS mode. Supersedes the 2026-11-28 no-healthcheck entry for the proxy. |
 
 ## Known warnings
 
@@ -454,8 +459,9 @@ warning: "certutil" is not available, install "certutil" with
 
 Caddy is trying to install its local-CA root into the **container's** trust
 stores after the internal CA is first used (system store, NSS via `certutil`,
-Java via `JAVA_HOME`). The proxy image is scratch-based, so none of those
-backends exist and each logs its own info line (`certutil`, `JAVA_HOME`, …).
+Java via `JAVA_HOME`). The Alpine-based proxy image ships BusyBox and `curl`
+but has no `certutil` or `JAVA_HOME`, so those backends are absent and Caddy
+logs its own info line (`certutil`, `JAVA_HOME`, …).
 
 Issuance and serving are unaffected. Even a successful install would only
 change the container's trust store, not the host's or browsers', and would be

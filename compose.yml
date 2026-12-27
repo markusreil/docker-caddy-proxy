@@ -82,10 +82,17 @@ services:
       # State (certificates, OCSP staples) and autosaved config. Named volumes.
       - caddy-data:/data
       - caddy-config:/config
-    # The proxy image is scratch-based: no shell, no wget, so the admin-API
-    # healthcheck cannot run. Probe from the host instead (README).
+    # The image ships BusyBox wget; probe the local admin API (default
+    # localhost:2019). It answers only while Caddy is running with a config
+    # loaded, independent of the site name and TLS mode. Keep CADDY_ADMIN on
+    # its default listen address if this check is kept.
     healthcheck:
-      disable: true
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      start_period: 10s
+      start_interval: 2s
+      interval: 30s
+      timeout: 5s
+      retries: 3
     networks:
       # `default` carries the stack's own services (and the test overlay).
       # `web-proxy` is the stable cross-project ingress network this stack
